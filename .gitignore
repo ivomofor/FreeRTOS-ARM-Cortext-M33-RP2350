@@ -1,0 +1,20 @@
+# CMake build directories
+build/
+cmake-build-*/
+
+# Compiled firmware and object files
+*.o
+*.a
+*.elf
+*.uf2
+*.bin
+*.hex
+*.dis
+*.map
+
+# IDE files
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
