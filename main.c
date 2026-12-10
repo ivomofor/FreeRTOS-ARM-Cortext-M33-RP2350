@@ -1,148 +1,110 @@
+
 #include <stdio.h>
 
 #include "pico/stdlib.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "event_groups.h"
 
 #define LED_GPIO 15
 
 #define TASK_STACK_SIZE 512
 #define TASK_PRIORITY 1
 
+#define PRODUCER_INTERVAL_MS 1000
+#define CONSUMER_PROCESSING_MS 2000
+
 /*
- * Event bit definitions.
+ * Handle used by the Producer Task to notify the Consumer Task.
  */
-#define UART_READY_BIT (1U << 0)
-#define SPI_READY_BIT  (1U << 1)
-#define I2C_READY_BIT  (1U << 2)
-
-#define ALL_PERIPHERALS_READY (UART_READY_BIT | SPI_READY_BIT | I2C_READY_BIT)
-
-static EventGroupHandle_t system_events;
+static TaskHandle_t consumer_task_handle = NULL;
 
 /*
- * UART Initialization Task
+ * Producer Task
  *
- * Simulates UART initialization.
- * Sets the UART_READY_BIT when complete.
+ * Generates an event every second.
+ * Sends a direct notification to the Consumer Task.
  */
-static void uart_task(void *pvParameters)
+static void producer_task(void *pvParameters)
 {
     (void)pvParameters;
 
-    printf("UART Task: Initializing UART...\n");
-    stdio_flush();
+    uint32_t event_number = 0;
 
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    while (true) {
 
-    printf("UART Task: UART initialization complete.\n");
+        vTaskDelay(pdMS_TO_TICKS(PRODUCER_INTERVAL_MS));
 
-    xEventGroupSetBits(
-        system_events,
-        UART_READY_BIT
-    );
+        event_number++;
 
-    printf("UART Task: UART_READY_BIT set.\n");
-    stdio_flush();
+        printf("Producer: Event %lu detected.\n",
+               (unsigned long)event_number);
 
-    vTaskDelete(NULL);
-}
+        BaseType_t result = xTaskNotifyGive(consumer_task_handle);
 
-/*
- * SPI Initialization Task
- *
- * Simulates SPI initialization.
- * Sets the SPI_READY_BIT when complete.
- */
-static void spi_task(void *pvParameters)
-{
-    (void)pvParameters;
+        if (result == pdPASS) {
 
-    printf("SPI Task: Initializing SPI...\n");
-    stdio_flush();
+            printf("Producer: Notification sent.\n");
 
-    vTaskDelay(pdMS_TO_TICKS(2000));
+        } else {
 
-    printf("SPI Task: SPI initialization complete.\n");
+            printf("Producer: Notification failed.\n");
+        }
 
-    xEventGroupSetBits(
-        system_events,
-        SPI_READY_BIT
-    );
-
-    printf("SPI Task: SPI_READY_BIT set.\n");
-    stdio_flush();
-
-    vTaskDelete(NULL);
-}
-
-/*
- * I2C Initialization Task
- *
- * Simulates I2C initialization.
- * Sets the I2C_READY_BIT when complete.
- */
-static void i2c_task(void *pvParameters)
-{
-    (void)pvParameters;
-
-    printf("I2C Task: Initializing I2C...\n");
-    stdio_flush();
-
-    vTaskDelay(pdMS_TO_TICKS(3000));
-
-    printf("I2C Task: I2C initialization complete.\n");
-
-    xEventGroupSetBits(
-        system_events,
-        I2C_READY_BIT
-    );
-
-    printf("I2C Task: I2C_READY_BIT set.\n");
-    stdio_flush();
-
-    vTaskDelete(NULL);
-}
-
-/*
- * Application Task
- *
- * Waits until ALL three peripherals are ready.
- */
-static void application_task(void *pvParameters)
-{
-    (void)pvParameters;
-
-    printf("Application Task: Waiting for peripherals...\n");
-    stdio_flush();
-
-    EventBits_t event_bits = xEventGroupWaitBits(
-        system_events,
-        ALL_PERIPHERALS_READY,
-        pdFALSE,
-        pdTRUE,
-        portMAX_DELAY
-    );
-
-    if ((event_bits & ALL_PERIPHERALS_READY) ==
-        ALL_PERIPHERALS_READY) {
-
-        printf("\nApplication Task: All peripherals are ready!\n");
-        printf("Application Task: Starting application.\n");
         stdio_flush();
+    }
+}
 
-        while (true) {
+/*
+ * Consumer Task
+ *
+ * Waits for direct task notifications.
+ * Processes one event at a time.
+ */
+static void consumer_task(void *pvParameters)
+{
+    (void)pvParameters;
 
-            printf("Application Task: Running normally.\n");
+    uint32_t processed_events = 0;
+
+    while (true) {
+
+        /*
+         * Block until a notification arrives.
+         *
+         * pdFALSE:
+         * Decrement notification count by one.
+         *
+         * portMAX_DELAY:
+         * Wait indefinitely.
+         */
+        uint32_t notification_count =
+            ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
+
+        if (notification_count > 0) {
+
+            processed_events++;
+
+            printf("\nConsumer: Notification received.\n");
+            printf("Consumer: Pending notifications before processing: %lu\n",
+                   (unsigned long)notification_count);
+
+            printf("Consumer: Processing event %lu...\n",
+                   (unsigned long)processed_events);
+
             stdio_flush();
 
-            vTaskDelay(pdMS_TO_TICKS(2000));
+            /*
+             * Simulate slow event processing.
+             */
+            vTaskDelay(pdMS_TO_TICKS(CONSUMER_PROCESSING_MS));
+
+            printf("Consumer: Event %lu processed.\n\n",
+                   (unsigned long)processed_events);
+
+            stdio_flush();
         }
     }
-
-    vTaskDelete(NULL);
 }
 
 /*
@@ -172,17 +134,26 @@ int main(void)
     gpio_set_dir(LED_GPIO, GPIO_OUT);
     gpio_put(LED_GPIO, 0);
 
-    printf("FreeRTOS event-group demonstration.\n");
+    printf("FreeRTOS direct task notification demonstration.\n");
     stdio_flush();
 
     /*
-     * Create the event group.
+     * Create the Consumer Task first.
+     *
+     * Save its handle so the Producer can notify it.
      */
-    system_events = xEventGroupCreate();
+    BaseType_t consumer_result = xTaskCreate(
+        consumer_task,
+        "Consumer Task",
+        TASK_STACK_SIZE,
+        NULL,
+        TASK_PRIORITY,
+        &consumer_task_handle
+    );
 
-    if (system_events == NULL) {
+    if (consumer_result != pdPASS) {
 
-        printf("ERROR: Event group creation failed.\n");
+        printf("ERROR: Consumer Task creation failed.\n");
         stdio_flush();
 
         while (true) {
@@ -190,15 +161,12 @@ int main(void)
         }
     }
 
-    printf("System event group created successfully.\n");
-    stdio_flush();
-
     /*
-     * Create UART initialization task.
+     * Create the Producer Task.
      */
-    BaseType_t uart_result = xTaskCreate(
-        uart_task,
-        "UART Task",
+    BaseType_t producer_result = xTaskCreate(
+        producer_task,
+        "Producer Task",
         TASK_STACK_SIZE,
         NULL,
         TASK_PRIORITY,
@@ -206,43 +174,7 @@ int main(void)
     );
 
     /*
-     * Create SPI initialization task.
-     */
-    BaseType_t spi_result = xTaskCreate(
-        spi_task,
-        "SPI Task",
-        TASK_STACK_SIZE,
-        NULL,
-        TASK_PRIORITY,
-        NULL
-    );
-
-    /*
-     * Create I2C initialization task.
-     */
-    BaseType_t i2c_result = xTaskCreate(
-        i2c_task,
-        "I2C Task",
-        TASK_STACK_SIZE,
-        NULL,
-        TASK_PRIORITY,
-        NULL
-    );
-
-    /*
-     * Create Application Task.
-     */
-    BaseType_t application_result = xTaskCreate(
-        application_task,
-        "Application Task",
-        TASK_STACK_SIZE,
-        NULL,
-        TASK_PRIORITY,
-        NULL
-    );
-
-    /*
-     * Create LED Task.
+     * Create the LED Task.
      */
     BaseType_t led_result = xTaskCreate(
         led_task,
@@ -253,10 +185,7 @@ int main(void)
         NULL
     );
 
-    if ((uart_result != pdPASS) ||
-        (spi_result != pdPASS) ||
-        (i2c_result != pdPASS) ||
-        (application_result != pdPASS) ||
+    if ((producer_result != pdPASS) ||
         (led_result != pdPASS)) {
 
         printf("ERROR: Task creation failed.\n");
