@@ -14,10 +14,61 @@
 static SemaphoreHandle_t output_mutex;
 
 /*
+ * Function C
+ *
+ * Acquires the recursive mutex for the third time.
+ */
+static void function_c(void)
+{
+    if (xSemaphoreTakeRecursive(
+            output_mutex,
+            portMAX_DELAY
+        ) == pdPASS) {
+
+        printf("Function C: Recursive mutex acquired.\n");
+        printf("Function C: Recursion level = 3.\n");
+
+        stdio_flush();
+
+        printf("Function C: Releasing mutex.\n");
+        stdio_flush();
+
+        xSemaphoreGiveRecursive(output_mutex);
+    }
+}
+
+/*
+ * Function B
+ *
+ * Acquires the recursive mutex for the second time.
+ * Calls Function C.
+ */
+static void function_b(void)
+{
+    if (xSemaphoreTakeRecursive(
+            output_mutex,
+            portMAX_DELAY
+        ) == pdPASS) {
+
+        printf("Function B: Recursive mutex acquired.\n");
+        printf("Function B: Recursion level = 2.\n");
+
+        stdio_flush();
+
+        function_c();
+
+        printf("Function B: Releasing mutex.\n");
+        stdio_flush();
+
+        xSemaphoreGiveRecursive(output_mutex);
+    }
+}
+
+/*
  * Task A
  *
- * Acquires the mutex before accessing
- * the shared USB serial output.
+ * Acquires the recursive mutex for the first time.
+ * Calls the nested functions.
  */
 static void task_a(void *pvParameters)
 {
@@ -25,28 +76,32 @@ static void task_a(void *pvParameters)
 
     while (true) {
 
-        if (xSemaphoreTake(
+        if (xSemaphoreTakeRecursive(
                 output_mutex,
                 portMAX_DELAY
             ) == pdPASS) {
 
-            printf("[TASK A] Starting message.\n");
-            printf("[TASK A] Sending data...\n");
-            printf("[TASK A] Message complete.\n");
+            printf("\n[TASK A] Starting nested operation.\n");
+            printf("[TASK A] Recursion level = 1.\n");
 
             stdio_flush();
 
-            xSemaphoreGive(output_mutex);
+            function_b();
+
+            printf("[TASK A] Releasing mutex.\n");
+            stdio_flush();
+
+            xSemaphoreGiveRecursive(output_mutex);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(1500));
     }
 }
 
 /*
  * Task B
  *
- * Uses the same mutex as Task A.
+ * Competes with Task A for the shared output.
  */
 static void task_b(void *pvParameters)
 {
@@ -54,21 +109,20 @@ static void task_b(void *pvParameters)
 
     while (true) {
 
-        if (xSemaphoreTake(
+        if (xSemaphoreTakeRecursive(
                 output_mutex,
                 portMAX_DELAY
             ) == pdPASS) {
 
-            printf("[TASK B] Starting message.\n");
-            printf("[TASK B] Sending data...\n");
-            printf("[TASK B] Message complete.\n");
+            printf("\n[TASK B] Acquired recursive mutex.\n");
+            printf("[TASK B] Accessing shared output.\n");
 
             stdio_flush();
 
-            xSemaphoreGive(output_mutex);
+            xSemaphoreGiveRecursive(output_mutex);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(700));
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
 
@@ -99,19 +153,17 @@ int main(void)
     gpio_set_dir(LED_GPIO, GPIO_OUT);
     gpio_put(LED_GPIO, 0);
 
-    printf("FreeRTOS mutex demonstration.\n");
+    printf("FreeRTOS recursive mutex demonstration.\n");
     stdio_flush();
 
     /*
-     * Create a mutex.
-     *
-     * A newly created mutex is available.
+     * Create a recursive mutex.
      */
-    output_mutex = xSemaphoreCreateMutex();
+    output_mutex = xSemaphoreCreateRecursiveMutex();
 
     if (output_mutex == NULL) {
 
-        printf("ERROR: Mutex creation failed.\n");
+        printf("ERROR: Recursive mutex creation failed.\n");
         stdio_flush();
 
         while (true) {
@@ -119,7 +171,7 @@ int main(void)
         }
     }
 
-    printf("Output mutex created successfully.\n");
+    printf("Recursive mutex created successfully.\n");
     stdio_flush();
 
     /*
