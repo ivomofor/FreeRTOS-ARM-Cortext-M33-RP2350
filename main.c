@@ -4,126 +4,145 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "semphr.h"
+#include "event_groups.h"
 
 #define LED_GPIO 15
 
 #define TASK_STACK_SIZE 512
 #define TASK_PRIORITY 1
 
-static SemaphoreHandle_t output_mutex;
+/*
+ * Event bit definitions.
+ */
+#define UART_READY_BIT (1U << 0)
+#define SPI_READY_BIT  (1U << 1)
+#define I2C_READY_BIT  (1U << 2)
+
+#define ALL_PERIPHERALS_READY (UART_READY_BIT | SPI_READY_BIT | I2C_READY_BIT)
+
+static EventGroupHandle_t system_events;
 
 /*
- * Function C
+ * UART Initialization Task
  *
- * Acquires the recursive mutex for the third time.
+ * Simulates UART initialization.
+ * Sets the UART_READY_BIT when complete.
  */
-static void function_c(void)
-{
-    if (xSemaphoreTakeRecursive(
-            output_mutex,
-            portMAX_DELAY
-        ) == pdPASS) {
-
-        printf("Function C: Recursive mutex acquired.\n");
-        printf("Function C: Recursion level = 3.\n");
-
-        stdio_flush();
-
-        printf("Function C: Releasing mutex.\n");
-        stdio_flush();
-
-        xSemaphoreGiveRecursive(output_mutex);
-    }
-}
-
-/*
- * Function B
- *
- * Acquires the recursive mutex for the second time.
- * Calls Function C.
- */
-static void function_b(void)
-{
-    if (xSemaphoreTakeRecursive(
-            output_mutex,
-            portMAX_DELAY
-        ) == pdPASS) {
-
-        printf("Function B: Recursive mutex acquired.\n");
-        printf("Function B: Recursion level = 2.\n");
-
-        stdio_flush();
-
-        function_c();
-
-        printf("Function B: Releasing mutex.\n");
-        stdio_flush();
-
-        xSemaphoreGiveRecursive(output_mutex);
-    }
-}
-
-/*
- * Task A
- *
- * Acquires the recursive mutex for the first time.
- * Calls the nested functions.
- */
-static void task_a(void *pvParameters)
+static void uart_task(void *pvParameters)
 {
     (void)pvParameters;
 
-    while (true) {
+    printf("UART Task: Initializing UART...\n");
+    stdio_flush();
 
-        if (xSemaphoreTakeRecursive(
-                output_mutex,
-                portMAX_DELAY
-            ) == pdPASS) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
 
-            printf("\n[TASK A] Starting nested operation.\n");
-            printf("[TASK A] Recursion level = 1.\n");
+    printf("UART Task: UART initialization complete.\n");
 
-            stdio_flush();
+    xEventGroupSetBits(
+        system_events,
+        UART_READY_BIT
+    );
 
-            function_b();
+    printf("UART Task: UART_READY_BIT set.\n");
+    stdio_flush();
 
-            printf("[TASK A] Releasing mutex.\n");
-            stdio_flush();
-
-            xSemaphoreGiveRecursive(output_mutex);
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(1500));
-    }
+    vTaskDelete(NULL);
 }
 
 /*
- * Task B
+ * SPI Initialization Task
  *
- * Competes with Task A for the shared output.
+ * Simulates SPI initialization.
+ * Sets the SPI_READY_BIT when complete.
  */
-static void task_b(void *pvParameters)
+static void spi_task(void *pvParameters)
 {
     (void)pvParameters;
 
-    while (true) {
+    printf("SPI Task: Initializing SPI...\n");
+    stdio_flush();
 
-        if (xSemaphoreTakeRecursive(
-                output_mutex,
-                portMAX_DELAY
-            ) == pdPASS) {
+    vTaskDelay(pdMS_TO_TICKS(2000));
 
-            printf("\n[TASK B] Acquired recursive mutex.\n");
-            printf("[TASK B] Accessing shared output.\n");
+    printf("SPI Task: SPI initialization complete.\n");
 
+    xEventGroupSetBits(
+        system_events,
+        SPI_READY_BIT
+    );
+
+    printf("SPI Task: SPI_READY_BIT set.\n");
+    stdio_flush();
+
+    vTaskDelete(NULL);
+}
+
+/*
+ * I2C Initialization Task
+ *
+ * Simulates I2C initialization.
+ * Sets the I2C_READY_BIT when complete.
+ */
+static void i2c_task(void *pvParameters)
+{
+    (void)pvParameters;
+
+    printf("I2C Task: Initializing I2C...\n");
+    stdio_flush();
+
+    vTaskDelay(pdMS_TO_TICKS(3000));
+
+    printf("I2C Task: I2C initialization complete.\n");
+
+    xEventGroupSetBits(
+        system_events,
+        I2C_READY_BIT
+    );
+
+    printf("I2C Task: I2C_READY_BIT set.\n");
+    stdio_flush();
+
+    vTaskDelete(NULL);
+}
+
+/*
+ * Application Task
+ *
+ * Waits until ALL three peripherals are ready.
+ */
+static void application_task(void *pvParameters)
+{
+    (void)pvParameters;
+
+    printf("Application Task: Waiting for peripherals...\n");
+    stdio_flush();
+
+    EventBits_t event_bits = xEventGroupWaitBits(
+        system_events,
+        ALL_PERIPHERALS_READY,
+        pdFALSE,
+        pdTRUE,
+        portMAX_DELAY
+    );
+
+    if ((event_bits & ALL_PERIPHERALS_READY) ==
+        ALL_PERIPHERALS_READY) {
+
+        printf("\nApplication Task: All peripherals are ready!\n");
+        printf("Application Task: Starting application.\n");
+        stdio_flush();
+
+        while (true) {
+
+            printf("Application Task: Running normally.\n");
             stdio_flush();
 
-            xSemaphoreGiveRecursive(output_mutex);
+            vTaskDelay(pdMS_TO_TICKS(2000));
         }
-
-        vTaskDelay(pdMS_TO_TICKS(1000));
     }
+
+    vTaskDelete(NULL);
 }
 
 /*
@@ -153,17 +172,17 @@ int main(void)
     gpio_set_dir(LED_GPIO, GPIO_OUT);
     gpio_put(LED_GPIO, 0);
 
-    printf("FreeRTOS recursive mutex demonstration.\n");
+    printf("FreeRTOS event-group demonstration.\n");
     stdio_flush();
 
     /*
-     * Create a recursive mutex.
+     * Create the event group.
      */
-    output_mutex = xSemaphoreCreateRecursiveMutex();
+    system_events = xEventGroupCreate();
 
-    if (output_mutex == NULL) {
+    if (system_events == NULL) {
 
-        printf("ERROR: Recursive mutex creation failed.\n");
+        printf("ERROR: Event group creation failed.\n");
         stdio_flush();
 
         while (true) {
@@ -171,15 +190,15 @@ int main(void)
         }
     }
 
-    printf("Recursive mutex created successfully.\n");
+    printf("System event group created successfully.\n");
     stdio_flush();
 
     /*
-     * Create Task A.
+     * Create UART initialization task.
      */
-    BaseType_t task_a_result = xTaskCreate(
-        task_a,
-        "Task A",
+    BaseType_t uart_result = xTaskCreate(
+        uart_task,
+        "UART Task",
         TASK_STACK_SIZE,
         NULL,
         TASK_PRIORITY,
@@ -187,11 +206,35 @@ int main(void)
     );
 
     /*
-     * Create Task B.
+     * Create SPI initialization task.
      */
-    BaseType_t task_b_result = xTaskCreate(
-        task_b,
-        "Task B",
+    BaseType_t spi_result = xTaskCreate(
+        spi_task,
+        "SPI Task",
+        TASK_STACK_SIZE,
+        NULL,
+        TASK_PRIORITY,
+        NULL
+    );
+
+    /*
+     * Create I2C initialization task.
+     */
+    BaseType_t i2c_result = xTaskCreate(
+        i2c_task,
+        "I2C Task",
+        TASK_STACK_SIZE,
+        NULL,
+        TASK_PRIORITY,
+        NULL
+    );
+
+    /*
+     * Create Application Task.
+     */
+    BaseType_t application_result = xTaskCreate(
+        application_task,
+        "Application Task",
         TASK_STACK_SIZE,
         NULL,
         TASK_PRIORITY,
@@ -210,8 +253,10 @@ int main(void)
         NULL
     );
 
-    if ((task_a_result != pdPASS) ||
-        (task_b_result != pdPASS) ||
+    if ((uart_result != pdPASS) ||
+        (spi_result != pdPASS) ||
+        (i2c_result != pdPASS) ||
+        (application_result != pdPASS) ||
         (led_result != pdPASS)) {
 
         printf("ERROR: Task creation failed.\n");
