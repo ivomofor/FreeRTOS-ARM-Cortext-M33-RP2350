@@ -11,13 +11,16 @@
 #define TASK_STACK_SIZE 512
 #define TASK_PRIORITY 1
 
+#define MAX_SEMAPHORE_COUNT 5
+#define INITIAL_SEMAPHORE_COUNT 0
+
 static SemaphoreHandle_t event_semaphore;
 
 /*
  * Event Task
  *
- * Simulates an event every three seconds.
- * Signals the Handler Task using a binary semaphore.
+ * Simulates an event every second.
+ * Increments the counting semaphore.
  */
 static void event_task(void *pvParameters)
 {
@@ -25,7 +28,7 @@ static void event_task(void *pvParameters)
 
     while (true) {
 
-        vTaskDelay(pdMS_TO_TICKS(3000));
+        vTaskDelay(pdMS_TO_TICKS(1000));
 
         printf("Event Task: Event detected.\n");
 
@@ -35,7 +38,7 @@ static void event_task(void *pvParameters)
 
         } else {
 
-            printf("Event Task: Semaphore already available.\n");
+            printf("Event Task: Semaphore reached maximum count.\n");
         }
 
         stdio_flush();
@@ -45,8 +48,8 @@ static void event_task(void *pvParameters)
 /*
  * Handler Task
  *
- * Waits for the binary semaphore.
- * Handles the event when the semaphore is received.
+ * Waits for an available semaphore count.
+ * Processes one event every two seconds.
  */
 static void handler_task(void *pvParameters)
 {
@@ -59,10 +62,12 @@ static void handler_task(void *pvParameters)
                 portMAX_DELAY
             ) == pdPASS) {
 
-            printf("Handler Task: Semaphore received.\n");
+            printf("Handler Task: Semaphore taken.\n");
             printf("Handler Task: Processing event...\n");
 
             stdio_flush();
+
+            vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
 }
@@ -94,19 +99,23 @@ int main(void)
     gpio_set_dir(LED_GPIO, GPIO_OUT);
     gpio_put(LED_GPIO, 0);
 
-    printf("FreeRTOS binary semaphore demonstration.\n");
+    printf("FreeRTOS counting semaphore demonstration.\n");
     stdio_flush();
 
     /*
-     * Create a binary semaphore.
+     * Create a counting semaphore.
      *
-     * A newly created binary semaphore is unavailable.
+     * Maximum count: 5
+     * Initial count: 0
      */
-    event_semaphore = xSemaphoreCreateBinary();
+    event_semaphore = xSemaphoreCreateCounting(
+        MAX_SEMAPHORE_COUNT,
+        INITIAL_SEMAPHORE_COUNT
+    );
 
     if (event_semaphore == NULL) {
 
-        printf("ERROR: Semaphore creation failed.\n");
+        printf("ERROR: Counting semaphore creation failed.\n");
         stdio_flush();
 
         while (true) {
@@ -114,7 +123,8 @@ int main(void)
         }
     }
 
-    printf("Binary semaphore created successfully.\n");
+    printf("Counting semaphore created successfully.\n");
+    printf("Maximum count: %d\n", MAX_SEMAPHORE_COUNT);
     stdio_flush();
 
     /*
