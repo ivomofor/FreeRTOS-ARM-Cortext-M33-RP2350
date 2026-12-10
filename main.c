@@ -4,74 +4,63 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
-#include "queue.h"
+#include "semphr.h"
 
 #define LED_GPIO 15
 
 #define TASK_STACK_SIZE 512
 #define TASK_PRIORITY 1
 
-#define QUEUE_LENGTH 5
-
-static QueueHandle_t temperature_queue;
+static SemaphoreHandle_t event_semaphore;
 
 /*
- * Producer Task
+ * Event Task
  *
- * Generates simulated temperature readings
- * and sends them to the queue.
+ * Simulates an event every three seconds.
+ * Signals the Handler Task using a binary semaphore.
  */
-static void producer_task(void *pvParameters)
+static void event_task(void *pvParameters)
 {
     (void)pvParameters;
 
-    float temperature = 25.0f;
-
     while (true) {
 
-        if (xQueueSend(
-                temperature_queue,
-                &temperature,
-                pdMS_TO_TICKS(100)
-            ) == pdPASS) {
+        vTaskDelay(pdMS_TO_TICKS(3000));
 
-            temperature += 0.5f;
+        printf("Event Task: Event detected.\n");
 
-            if (temperature > 30.0f) {
-                temperature = 25.0f;
-            }
+        if (xSemaphoreGive(event_semaphore) == pdPASS) {
+
+            printf("Event Task: Semaphore given.\n");
 
         } else {
-            printf("Producer: Queue is full!\n");
-            stdio_flush();
+
+            printf("Event Task: Semaphore already available.\n");
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        stdio_flush();
     }
 }
 
 /*
- * Consumer Task
+ * Handler Task
  *
- * Receives temperature readings
- * and prints them over USB serial.
+ * Waits for the binary semaphore.
+ * Handles the event when the semaphore is received.
  */
-static void consumer_task(void *pvParameters)
+static void handler_task(void *pvParameters)
 {
     (void)pvParameters;
 
-    float received_temperature;
-
     while (true) {
 
-        if (xQueueReceive(
-                temperature_queue,
-                &received_temperature,
+        if (xSemaphoreTake(
+                event_semaphore,
                 portMAX_DELAY
             ) == pdPASS) {
 
-            printf("Received temperature: %.2f C\n",
-                   received_temperature);
+            printf("Handler Task: Semaphore received.\n");
+            printf("Handler Task: Processing event...\n");
 
             stdio_flush();
         }
@@ -105,20 +94,19 @@ int main(void)
     gpio_set_dir(LED_GPIO, GPIO_OUT);
     gpio_put(LED_GPIO, 0);
 
-    printf("FreeRTOS queue communication starting...\n");
+    printf("FreeRTOS binary semaphore demonstration.\n");
     stdio_flush();
 
     /*
-     * Create a queue containing five float values.
+     * Create a binary semaphore.
+     *
+     * A newly created binary semaphore is unavailable.
      */
-    temperature_queue = xQueueCreate(
-        QUEUE_LENGTH,
-        sizeof(float)
-    );
+    event_semaphore = xSemaphoreCreateBinary();
 
-    if (temperature_queue == NULL) {
+    if (event_semaphore == NULL) {
 
-        printf("ERROR: Queue creation failed.\n");
+        printf("ERROR: Semaphore creation failed.\n");
         stdio_flush();
 
         while (true) {
@@ -126,15 +114,15 @@ int main(void)
         }
     }
 
-    printf("Temperature queue created successfully.\n");
+    printf("Binary semaphore created successfully.\n");
     stdio_flush();
 
     /*
-     * Create Producer Task.
+     * Create Event Task.
      */
-    BaseType_t producer_result = xTaskCreate(
-        producer_task,
-        "Producer",
+    BaseType_t event_result = xTaskCreate(
+        event_task,
+        "Event Task",
         TASK_STACK_SIZE,
         NULL,
         TASK_PRIORITY,
@@ -142,11 +130,11 @@ int main(void)
     );
 
     /*
-     * Create Consumer Task.
+     * Create Handler Task.
      */
-    BaseType_t consumer_result = xTaskCreate(
-        consumer_task,
-        "Consumer",
+    BaseType_t handler_result = xTaskCreate(
+        handler_task,
+        "Handler Task",
         TASK_STACK_SIZE,
         NULL,
         TASK_PRIORITY,
@@ -165,8 +153,8 @@ int main(void)
         NULL
     );
 
-    if ((producer_result != pdPASS) ||
-        (consumer_result != pdPASS) ||
+    if ((event_result != pdPASS) ||
+        (handler_result != pdPASS) ||
         (led_result != pdPASS)) {
 
         printf("ERROR: Task creation failed.\n");
