@@ -77,7 +77,7 @@ The next planned work is to prepare and build a final embedded application:
 - Timers for periodic operations.
 - Queues and synchronization for communication between tasks.
 - Error handling for unexpected conditions.
-- 
+  
 These are planned final-project requirements, not a claim that every item is already implemented in the current demonstration.
 - The project is intended for learning and demonstrating embedded firmware development.
 - Physical hardware verification should be distinguished from build only or software simulation results.
