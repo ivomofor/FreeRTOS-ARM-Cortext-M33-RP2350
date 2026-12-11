@@ -16,7 +16,7 @@ Development environment
 - ARM GNU Toolchain
 - CMake and GNU Make
 - Python 3 with pyserial for USB serial monitoring
-- 
+  
 Current project features
 The current application is an integrated FreeRTOS demonstration containing:
 - Multiple FreeRTOS tasks with different responsibilities.
