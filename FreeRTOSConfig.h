@@ -43,7 +43,7 @@
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
 /* Hooks / stats */
-#define configCHECK_FOR_STACK_OVERFLOW          0
+#define configCHECK_FOR_STACK_OVERFLOW          2
 #define configUSE_MALLOC_FAILED_HOOK            0
 #define configGENERATE_RUN_TIME_STATS           0
 #define configUSE_TRACE_FACILITY                1

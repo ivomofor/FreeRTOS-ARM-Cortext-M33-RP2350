@@ -675,7 +675,7 @@ int main(void)
         }
     }
 
-    printf("FreeRTOS Chapter 45 Lesson 4: Task Stack Sizing and High-Water Marks.\n");
+    printf("FreeRTOS Chapter 45 Lesson 5: Stack Overflow Detection.\n");
     stdio_flush();
 
     vTaskStartScheduler();
@@ -683,6 +683,32 @@ int main(void)
     /*
      * The scheduler should not return.
      */
+    for (;;)
+    {
+        tight_loop_contents();
+    }
+}
+
+/*-----------------------------------------------------------
+ * Stack overflow hook
+ *
+ * FreeRTOS calls this function if it detects a task
+ * stack overflow.
+ *-----------------------------------------------------------*/
+
+void vApplicationStackOverflowHook(
+    TaskHandle_t xTask,
+    char *pcTaskName)
+{
+    (void) xTask;
+
+    printf("\nERROR: Stack overflow detected in task: %s\n",
+           pcTaskName);
+
+    stdio_flush();
+
+    taskDISABLE_INTERRUPTS();
+
     for (;;)
     {
         tight_loop_contents();
