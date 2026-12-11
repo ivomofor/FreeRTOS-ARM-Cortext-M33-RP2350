@@ -6,6 +6,7 @@
 #include "pico/stdlib.h"
 
 #include "FreeRTOS.h"
+#include "portable.h"
 #include "task.h"
 #include "queue.h"
 #include "semphr.h"
@@ -35,9 +36,9 @@
  * Startup event bits
  *-----------------------------------------------------------*/
 
-#define APP_UART_READY_BIT              (1U << 0)
-#define APP_SPI_READY_BIT               (1U << 1)
-#define APP_I2C_READY_BIT               (1U << 2)
+#define APP_UART_READY_BIT          (1U << 0)
+#define APP_SPI_READY_BIT           (1U << 1)
+#define APP_I2C_READY_BIT           (1U << 2)
 
 #define APP_ALL_PERIPHERALS_READY (APP_UART_READY_BIT | APP_SPI_READY_BIT | APP_I2C_READY_BIT)
 
@@ -374,7 +375,8 @@ static void event_handler_task(void *parameters)
  * Monitor task
  *
  * Waits for direct task notifications from the processing
- * task, then reads shared statistics under a mutex.
+ * task, reads shared statistics under a mutex, and monitors
+ * FreeRTOS heap usage.
  *-----------------------------------------------------------*/
 
 static void monitor_task(void *parameters)
@@ -384,7 +386,11 @@ static void monitor_task(void *parameters)
     for (;;)
     {
         uint32_t notification_count;
-        application_stats_t snapshot;
+
+        application_stats_t snapshot = {0};
+
+        size_t free_heap;
+        size_t minimum_free_heap;
 
         notification_count =
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -397,6 +403,14 @@ static void monitor_task(void *parameters)
             xSemaphoreGive(stats_mutex);
         }
 
+        /*
+         * Read current and minimum-ever-free heap.
+         */
+        free_heap = xPortGetFreeHeapSize();
+
+        minimum_free_heap =
+            xPortGetMinimumEverFreeHeapSize();
+
         log_printf(
             "Monitor: received %lu notification(s).\n",
             (unsigned long) notification_count
@@ -407,6 +421,12 @@ static void monitor_task(void *parameters)
             (unsigned long) snapshot.readings_processed,
             (unsigned long) snapshot.alarms_detected,
             (double) snapshot.latest_temperature
+        );
+
+        log_printf(
+            "Heap: free=%lu bytes, minimum-ever-free=%lu bytes.\n",
+            (unsigned long) free_heap,
+            (unsigned long) minimum_free_heap
         );
     }
 }
@@ -571,7 +591,7 @@ int main(void)
         }
     }
 
-    printf("FreeRTOS Chapter 44 Lesson 9 starting.\n");
+    printf("FreeRTOS Chapter 45 Lesson 1: Heap Monitoring.\n");
     stdio_flush();
 
     vTaskStartScheduler();
