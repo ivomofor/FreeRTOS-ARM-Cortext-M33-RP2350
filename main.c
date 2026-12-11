@@ -11,6 +11,7 @@
 #include "queue.h"
 #include "semphr.h"
 #include "event_groups.h"
+#include "timers.h"
 
 /*-----------------------------------------------------------
  * Application configuration
@@ -31,6 +32,17 @@
 #define TASK_PRIORITY               (tskIDLE_PRIORITY + 1U)
 
 #define ALARM_TEMPERATURE           27.5f
+
+/*-----------------------------------------------------------
+ * Static task memory
+ *-----------------------------------------------------------*/
+
+/*
+ * The Monitor task uses application-provided memory.
+ * Its TCB and stack are not allocated from the FreeRTOS heap.
+ */
+static StaticTask_t monitor_task_tcb;
+static StackType_t monitor_task_stack[TASK_STACK_WORDS];
 
 /*-----------------------------------------------------------
  * Startup event bits
@@ -80,6 +92,50 @@ static TaskHandle_t monitor_task_handle = NULL;
  *-----------------------------------------------------------*/
 
 static application_stats_t application_stats = {0};
+
+/*-----------------------------------------------------------
+ * Static memory callbacks
+ *-----------------------------------------------------------*/
+
+/*
+ * FreeRTOS calls this function when creating its Idle task
+ * because configSUPPORT_STATIC_ALLOCATION is enabled.
+ */
+void vApplicationGetIdleTaskMemory(
+    StaticTask_t **ppxIdleTaskTCBBuffer,
+    StackType_t **ppxIdleTaskStackBuffer,
+    configSTACK_DEPTH_TYPE *puxIdleTaskStackSize)
+{
+    static StaticTask_t idle_task_tcb;
+
+    static StackType_t idle_task_stack[
+        configMINIMAL_STACK_SIZE
+    ];
+
+    *ppxIdleTaskTCBBuffer = &idle_task_tcb;
+    *ppxIdleTaskStackBuffer = idle_task_stack;
+    *puxIdleTaskStackSize = configMINIMAL_STACK_SIZE;
+}
+
+/*
+ * FreeRTOS calls this function when creating its Timer
+ * Service task because configUSE_TIMERS is enabled.
+ */
+void vApplicationGetTimerTaskMemory(
+    StaticTask_t **ppxTimerTaskTCBBuffer,
+    StackType_t **ppxTimerTaskStackBuffer,
+    configSTACK_DEPTH_TYPE *puxTimerTaskStackSize)
+{
+    static StaticTask_t timer_task_tcb;
+
+    static StackType_t timer_task_stack[
+        configTIMER_TASK_STACK_DEPTH
+    ];
+
+    *ppxTimerTaskTCBBuffer = &timer_task_tcb;
+    *ppxTimerTaskStackBuffer = timer_task_stack;
+    *puxTimerTaskStackSize = configTIMER_TASK_STACK_DEPTH;
+}
 
 /*-----------------------------------------------------------
  * Logging functions
@@ -502,18 +558,22 @@ int main(void)
     }
 
     /*
-     * Create the monitor first so its task handle is
-     * available before the processing task starts.
+     * Create the Monitor task using application-provided
+     * static memory.
+     *
+     * Its TCB and stack are not allocated from the heap.
      */
+    monitor_task_handle = xTaskCreateStatic(
+        monitor_task,
+        "Monitor",
+        TASK_STACK_WORDS,
+        NULL,
+        TASK_PRIORITY,
+        monitor_task_stack,
+        &monitor_task_tcb
+    );
 
-    if (xTaskCreate(
-            monitor_task,
-            "Monitor",
-            TASK_STACK_WORDS,
-            NULL,
-            TASK_PRIORITY,
-            &monitor_task_handle
-        ) != pdPASS)
+    if (monitor_task_handle == NULL)
     {
         printf("ERROR: Failed to create Monitor task.\n");
         stdio_flush();
@@ -525,7 +585,7 @@ int main(void)
     }
 
     /*
-     * Create the remaining application tasks.
+     * Create the remaining application tasks dynamically.
      */
 
     if ((xTaskCreate(
@@ -591,7 +651,7 @@ int main(void)
         }
     }
 
-    printf("FreeRTOS Chapter 45 Lesson 1: Heap Monitoring.\n");
+    printf("FreeRTOS Chapter 45 Lesson 3: Static and Dynamic Allocation.\n");
     stdio_flush();
 
     vTaskStartScheduler();
