@@ -86,6 +86,7 @@
 #define INCLUDE_xTaskGetCurrentTaskHandle       1
 #define INCLUDE_eTaskGetState                   1
 #define INCLUDE_xTimerPendFunctionCall          1
+#define INCLUDE_uxTaskGetStackHighWaterMark     1
 
 #if PICO_RP2350
 #define configENABLE_MPU                        0

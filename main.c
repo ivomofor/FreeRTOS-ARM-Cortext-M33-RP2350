@@ -85,7 +85,17 @@ static SemaphoreHandle_t logging_mutex = NULL;
 
 static EventGroupHandle_t startup_events = NULL;
 
+/*
+ * Retain the handles of application tasks so the Monitor
+ * task can inspect their stack high-water marks.
+ */
 static TaskHandle_t monitor_task_handle = NULL;
+
+static TaskHandle_t processing_task_handle = NULL;
+static TaskHandle_t sensor_task_handle = NULL;
+static TaskHandle_t alarm_task_handle = NULL;
+static TaskHandle_t event_task_handle = NULL;
+static TaskHandle_t led_task_handle = NULL;
 
 /*-----------------------------------------------------------
  * Shared application statistics
@@ -97,10 +107,6 @@ static application_stats_t application_stats = {0};
  * Static memory callbacks
  *-----------------------------------------------------------*/
 
-/*
- * FreeRTOS calls this function when creating its Idle task
- * because configSUPPORT_STATIC_ALLOCATION is enabled.
- */
 void vApplicationGetIdleTaskMemory(
     StaticTask_t **ppxIdleTaskTCBBuffer,
     StackType_t **ppxIdleTaskStackBuffer,
@@ -117,10 +123,6 @@ void vApplicationGetIdleTaskMemory(
     *puxIdleTaskStackSize = configMINIMAL_STACK_SIZE;
 }
 
-/*
- * FreeRTOS calls this function when creating its Timer
- * Service task because configUSE_TIMERS is enabled.
- */
 void vApplicationGetTimerTaskMemory(
     StaticTask_t **ppxTimerTaskTCBBuffer,
     StackType_t **ppxTimerTaskStackBuffer,
@@ -141,10 +143,6 @@ void vApplicationGetTimerTaskMemory(
  * Logging functions
  *-----------------------------------------------------------*/
 
-/*
- * All application logging is protected by the recursive
- * mutex so that messages from different tasks remain intact.
- */
 static void log_printf(const char *format, ...)
 {
     va_list arguments;
@@ -163,10 +161,6 @@ static void log_printf(const char *format, ...)
     va_end(arguments);
 }
 
-/*
- * This function acquires the same recursive mutex that
- * demonstrate_nested_logging() already owns.
- */
 static void log_nested_inner(void)
 {
     if (xSemaphoreTakeRecursive(logging_mutex,
@@ -179,11 +173,6 @@ static void log_nested_inner(void)
     }
 }
 
-/*
- * Demonstrates recursive mutex behaviour:
- * the outer function acquires the mutex, then calls an
- * inner function that acquires the same mutex again.
- */
 static void demonstrate_nested_logging(void)
 {
     if (xSemaphoreTakeRecursive(logging_mutex,
@@ -229,14 +218,15 @@ static void peripheral_init_task(void *parameters)
 
     log_printf("Initialization: all simulated peripherals initialized.\n");
 
+    /*
+     * This task deletes itself. Its handle is not retained
+     * because it is not monitored after initialization.
+     */
     vTaskDelete(NULL);
 }
 
 /*-----------------------------------------------------------
  * Sensor task
- *
- * Waits for all startup events, then generates simulated
- * sensor readings and sends them through the queue.
  *-----------------------------------------------------------*/
 
 static void sensor_task(void *parameters)
@@ -287,9 +277,6 @@ static void sensor_task(void *parameters)
                 (double) reading.temperature
             );
 
-            /*
-             * Count one pending work event.
-             */
             if (xSemaphoreGive(event_semaphore) != pdPASS)
             {
                 log_printf(
@@ -297,10 +284,6 @@ static void sensor_task(void *parameters)
                 );
             }
 
-            /*
-             * Signal the alarm handler when the temperature
-             * reaches the configured threshold.
-             */
             if (reading.alarm)
             {
                 if (xSemaphoreGive(alarm_semaphore) != pdPASS)
@@ -322,9 +305,6 @@ static void sensor_task(void *parameters)
 
 /*-----------------------------------------------------------
  * Processing task
- *
- * Receives readings from the queue, updates shared
- * statistics under a mutex, then notifies the monitor.
  *-----------------------------------------------------------*/
 
 static void processing_task(void *parameters)
@@ -360,19 +340,11 @@ static void processing_task(void *parameters)
                 (unsigned long) reading.sequence
             );
 
-            /*
-             * Demonstrate nested acquisition of the
-             * recursive logging mutex.
-             */
             if (reading.sequence == 1U)
             {
                 demonstrate_nested_logging();
             }
 
-            /*
-             * Notify the monitor task that processing
-             * has completed.
-             */
             xTaskNotifyGive(monitor_task_handle);
 
             vTaskDelay(pdMS_TO_TICKS(PROCESSING_DELAY_MS));
@@ -382,8 +354,6 @@ static void processing_task(void *parameters)
 
 /*-----------------------------------------------------------
  * Alarm handler task
- *
- * Blocks until the sensor task gives the binary semaphore.
  *-----------------------------------------------------------*/
 
 static void alarm_handler_task(void *parameters)
@@ -404,9 +374,6 @@ static void alarm_handler_task(void *parameters)
 
 /*-----------------------------------------------------------
  * Event handler task
- *
- * Consumes one pending event from the counting semaphore.
- * Its processing delay allows events to accumulate.
  *-----------------------------------------------------------*/
 
 static void event_handler_task(void *parameters)
@@ -428,11 +395,52 @@ static void event_handler_task(void *parameters)
 }
 
 /*-----------------------------------------------------------
+ * Stack monitoring
+ *-----------------------------------------------------------*/
+
+/*
+ * Reports the minimum-ever unused stack space for a task.
+ *
+ * uxTaskGetStackHighWaterMark() returns StackType_t words,
+ * not bytes.
+ */
+static void report_task_stack(
+    const char *task_name,
+    TaskHandle_t task_handle)
+{
+    UBaseType_t high_water_mark;
+
+    size_t unused_bytes;
+
+    if (task_handle == NULL)
+    {
+        log_printf(
+            "Stack: %-14s task handle unavailable.\n",
+            task_name
+        );
+
+        return;
+    }
+
+    high_water_mark =
+        uxTaskGetStackHighWaterMark(task_handle);
+
+    unused_bytes =
+        (size_t) high_water_mark * sizeof(StackType_t);
+
+    log_printf(
+        "Stack: %-14s minimum-free=%lu words (%lu bytes).\n",
+        task_name,
+        (unsigned long) high_water_mark,
+        (unsigned long) unused_bytes
+    );
+}
+
+/*-----------------------------------------------------------
  * Monitor task
  *
- * Waits for direct task notifications from the processing
- * task, reads shared statistics under a mutex, and monitors
- * FreeRTOS heap usage.
+ * Monitors application statistics, heap usage and stack
+ * high-water marks.
  *-----------------------------------------------------------*/
 
 static void monitor_task(void *parameters)
@@ -484,13 +492,30 @@ static void monitor_task(void *parameters)
             (unsigned long) free_heap,
             (unsigned long) minimum_free_heap
         );
+
+        /*
+         * Report stack high-water marks for all
+         * long-running application tasks.
+         *
+         * PeripheralInit is excluded because it deletes
+         * itself after initialization.
+         */
+
+        log_printf("========== TASK STACK USAGE ==========\n");
+
+        report_task_stack("Monitor", monitor_task_handle);
+        report_task_stack("Processing", processing_task_handle);
+        report_task_stack("Sensor", sensor_task_handle);
+        report_task_stack("Alarm", alarm_task_handle);
+        report_task_stack("Event", event_task_handle);
+        report_task_stack("LED", led_task_handle);
+
+        log_printf("======================================\n");
     }
 }
 
 /*-----------------------------------------------------------
  * LED task
- *
- * Independently blinks the external LED on GPIO15.
  *-----------------------------------------------------------*/
 
 static void led_task(void *parameters)
@@ -560,8 +585,6 @@ int main(void)
     /*
      * Create the Monitor task using application-provided
      * static memory.
-     *
-     * Its TCB and stack are not allocated from the heap.
      */
     monitor_task_handle = xTaskCreateStatic(
         monitor_task,
@@ -586,6 +609,7 @@ int main(void)
 
     /*
      * Create the remaining application tasks dynamically.
+     * Retain their handles for stack monitoring.
      */
 
     if ((xTaskCreate(
@@ -594,7 +618,7 @@ int main(void)
              TASK_STACK_WORDS,
              NULL,
              TASK_PRIORITY,
-             NULL
+             &processing_task_handle
          ) != pdPASS) ||
 
         (xTaskCreate(
@@ -603,7 +627,7 @@ int main(void)
              TASK_STACK_WORDS,
              NULL,
              TASK_PRIORITY,
-             NULL
+             &sensor_task_handle
          ) != pdPASS) ||
 
         (xTaskCreate(
@@ -612,7 +636,7 @@ int main(void)
              TASK_STACK_WORDS,
              NULL,
              TASK_PRIORITY,
-             NULL
+             &alarm_task_handle
          ) != pdPASS) ||
 
         (xTaskCreate(
@@ -621,7 +645,7 @@ int main(void)
              TASK_STACK_WORDS,
              NULL,
              TASK_PRIORITY,
-             NULL
+             &event_task_handle
          ) != pdPASS) ||
 
         (xTaskCreate(
@@ -639,7 +663,7 @@ int main(void)
              LED_STACK_WORDS,
              NULL,
              TASK_PRIORITY,
-             NULL
+             &led_task_handle
          ) != pdPASS))
     {
         printf("ERROR: Failed to create an application task.\n");
@@ -651,7 +675,7 @@ int main(void)
         }
     }
 
-    printf("FreeRTOS Chapter 45 Lesson 3: Static and Dynamic Allocation.\n");
+    printf("FreeRTOS Chapter 45 Lesson 4: Task Stack Sizing and High-Water Marks.\n");
     stdio_flush();
 
     vTaskStartScheduler();
